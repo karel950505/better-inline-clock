@@ -8,6 +8,10 @@
             {
                 "Email": "marianarlt@icloud.com",
                 "Name": "Marian Arlt"
+            },
+            {
+                "Email": "karelporquenohaymasnada@gmail.com",
+                "Name": "Kárel García Medina"
             }
         ],
         "Category": "Date and Time",
@@ -24,8 +28,8 @@
         "ServiceTypes": [
             "Plasma/Applet"
         ],
-        "Version": "3.1",
-        "Website": "https://www.pling.com/p/1245902"
+        "Version": "3.2",
+        "Website": "https://github.com/karel950505/better-inline-clock"
     },
     "X-KDE-ParentApp": "",
     "X-Plasma-API": "declarativeappletscript",

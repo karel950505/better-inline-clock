@@ -1,3 +1,12 @@
+2026/12/19 - version 3.2
+
+* added:
+  - Google Calendar integration via "Secret address in iCal format"
+  - iCal events merged into the agenda alongside plugin events
+  - per-event colors parsed from the iCal COLOR property (fallback #1a73e8)
+  - automatic 15-minute refresh of the iCal feed
+  - URL field in the Calendar configuration page
+
 2020/06/23 - version 3.1
 
 * improved:

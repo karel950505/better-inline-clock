@@ -1,5 +1,6 @@
 /*
  * Copyright 2015 Martin Klapetek <mklapetek@kde.org>
+ * Copyright 2026 Kárel García Medina <karelporquenohaymasnada@gmail.com>
  *
  * This program is free software; you can redistribute it and/or
  * modify it under the terms of the GNU General Public License as

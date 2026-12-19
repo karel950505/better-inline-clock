@@ -1,0 +1,8 @@
+# Build artifacts
+*.plasmoid
+build/
+
+# Editor / OS cruft
+*~
+*.swp
+.DS_Store
