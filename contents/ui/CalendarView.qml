@@ -47,6 +47,246 @@ Item {
 
     property bool debug: false
 
+    // --- Google Calendar iCal integration ---
+    // Events are kept as a plain JS array (NOT a ListModel): ListModel's
+    // QVariant round-trip breaks the QDateTime values the original agenda
+    // delegate relies on (modelData.startDateTime.getHours() etc.), which
+    // makes rows render empty. Plain arrays keep real JS Date objects.
+    property string icalUrl: ""
+    property var icalEvents: []
+
+    Timer {
+        id: icalFetchTimer
+        interval: 15 * 60 * 1000 // 15 minutes
+        repeat: true
+        triggeredOnStart: false
+        onTriggered: fetchICal()
+    }
+
+    function fetchICal() {
+        if (!icalUrl) {
+            return;
+        }
+        var xhr = new XMLHttpRequest();
+        xhr.onreadystatechange = function() {
+            if (xhr.readyState === XMLHttpRequest.DONE) {
+                if (xhr.status === 200) {
+                    console.log("BetterInlineClock: iCal fetched OK (" + xhr.responseText.length + " bytes)");
+                    parseICal(xhr.responseText);
+                } else {
+                    icalEvents = [];
+                    console.log("BetterInlineClock: iCal fetch failed with status " + xhr.status);
+                }
+            }
+        };
+        xhr.onerror = function() {
+            icalEvents = [];
+            console.log("BetterInlineClock: iCal fetch error (network/CORS)");
+        };
+        xhr.open("GET", icalUrl, true);
+        xhr.setRequestHeader("User-Agent", "Mozilla/5.0 (KDE Plasma Better Inline Clock)");
+        xhr.send();
+    }
+
+    function parseICal(text) {
+        var events = [];
+        var lines = text.split(/\r?\n/);
+        // Unfold continued lines (RFC 5545: continuation starts with space/tab)
+        var unfolded = [];
+        for (var i = 0; i < lines.length; i++) {
+            var line = lines[i];
+            if (i + 1 < lines.length && (lines[i + 1][0] === " " || lines[i + 1][0] === "\t")) {
+                unfolded.push(line + lines[i + 1].substring(1));
+                i++;
+            } else {
+                unfolded.push(line);
+            }
+        }
+
+        var inEvent = false;
+        var event = {};
+        for (var j = 0; j < unfolded.length; j++) {
+            var uLine = unfolded[j];
+            if (uLine === "BEGIN:VEVENT") {
+                inEvent = true;
+                event = {};
+            } else if (uLine === "END:VEVENT") {
+                inEvent = false;
+                if (event.summary || event.dtstart) {
+                    var start = event.dtstart ? parseICalDateTime(event.dtstart) : null;
+                    var end = event.dtend ? parseICalDateTime(event.dtend) : null;
+                    events.push({
+                        title: event.summary || i18n("Untitled event"),
+                        description: event.description || "",
+                        location: event.location || "",
+                        start: start ? start.date : new Date(),
+                        end: end ? end.date : new Date(),
+                        isAllDay: start ? start.allDay : false,
+                        uid: event.uid || "",
+                        eventColor: event.color || ""
+                    });
+                }
+            } else if (inEvent) {
+                var colonIdx = uLine.indexOf(":");
+                if (colonIdx === -1) {
+                    continue;
+                }
+                var name = uLine.substring(0, colonIdx);
+                var value = uLine.substring(colonIdx + 1);
+                var semiIdx = name.indexOf(";");
+                if (semiIdx !== -1) {
+                    name = name.substring(0, semiIdx);
+                }
+                name = name.toUpperCase();
+                if (name === "DTSTART") {
+                    event.dtstart = value;
+                } else if (name === "DTEND") {
+                    event.dtend = value;
+                } else if (name === "SUMMARY") {
+                    event.summary = value;
+                } else if (name === "DESCRIPTION") {
+                    event.description = value;
+                } else if (name === "LOCATION") {
+                    event.location = value;
+                } else if (name === "UID") {
+                    event.uid = value;
+                } else if (name === "COLOR") {
+                    event.color = value;
+                } else if (name === "CATEGORIES") {
+                    event.categories = value;
+                }
+            }
+        }
+        icalEvents = events;
+        console.log("BetterInlineClock: parsed " + events.length + " events from iCal feed");
+        updateAgenda();
+    }
+
+    function parseICalDateTime(value) {
+        var m = value.match(/^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z)?)?$/);
+        if (!m) {
+            return null;
+        }
+        var y = parseInt(m[1], 10);
+        var mo = parseInt(m[2], 10) - 1;
+        var d = parseInt(m[3], 10);
+        var isAllDay = !m[4];
+        var date;
+        if (isAllDay) {
+            date = new Date(y, mo, d);
+        } else if (m[7] === "Z") {
+            date = new Date(Date.UTC(y, mo, d, parseInt(m[4], 10), parseInt(m[5], 10), parseInt(m[6], 10)));
+        } else {
+            date = new Date(y, mo, d, parseInt(m[4], 10), parseInt(m[5], 10), parseInt(m[6], 10));
+        }
+        return { date: date, allDay: isAllDay };
+    }
+
+    function eventMatchesDate(event, date) {
+        if (!event.start || !date) {
+            return false;
+        }
+        var dayStart = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+        var dayEnd = new Date(date.getFullYear(), date.getMonth(), date.getDate(), 23, 59, 59, 999);
+        var evStart = event.start;
+        var evEnd = event.end || event.start;
+        return evStart <= dayEnd && evEnd >= dayStart;
+    }
+
+    // Builds the merged agenda list: plugin events + iCal events for the
+    // selected date, chronologically sorted, assigned directly to the
+    // ListView model (same architecture as the original code).
+    function updateAgenda() {
+        var date = monthView.currentDate;
+        var allEvents = [];
+
+        // Plugin events (original source, best-effort with guards)
+        if (monthView && monthView.daysModel) {
+            var raw = null;
+            try {
+                raw = monthView.daysModel.eventsForDate(date);
+            } catch (e) {
+                console.log("BetterInlineClock: eventsForDate failed: " + e);
+            }
+            if (raw) {
+                for (var i = 0; i < raw.length; i++) {
+                    try {
+                        var ev = raw[i];
+                        var s = ev.startDateTime;
+                        var e = ev.endDateTime;
+                        allEvents.push({
+                            title: ev.title || "",
+                            description: ev.description || "",
+                            startDateTime: s ? new Date(s.getTime()) : new Date(),
+                            endDateTime: e ? new Date(e.getTime()) : new Date(),
+                            isAllDay: !!ev.isAllDay,
+                            eventColor: ev.eventColor || "",
+                            eventType: ev.eventType || "event",
+                            uid: ev.uid || ""
+                        });
+                    } catch (e) {
+                        console.log("BetterInlineClock: skipping malformed plugin event: " + e);
+                    }
+                }
+            }
+        } else {
+            console.log("BetterInlineClock: daysModel not ready yet");
+        }
+
+        // iCal events overlapping the selected date
+        for (var k = 0; k < icalEvents.length; k++) {
+            var iev = icalEvents[k];
+            if (eventMatchesDate(iev, date)) {
+                allEvents.push({
+                    title: iev.title || "",
+                    description: iev.description !== "" ? iev.description : (iev.location || ""),
+                    startDateTime: iev.start,
+                    endDateTime: iev.end,
+                    isAllDay: iev.isAllDay,
+                    eventColor: iev.eventColor || "#1a73e8",
+                    eventType: "event",
+                    uid: iev.uid || ""
+                });
+            }
+        }
+
+        allEvents.sort(function(a, b) { return a.startDateTime - b.startDateTime; });
+
+        console.log("BetterInlineClock: agenda for " + (date ? date.toString() : "?") +
+                    " -> " + allEvents.length + " events (icalFeed=" + icalEvents.length + ")");
+
+        // Reset to null first (original comment: QML sees matching sizes
+        // and skips updates otherwise), then assign the merged array.
+        holidaysList.model = null;
+        holidaysList.model = allEvents;
+    }
+
+    Connections {
+        target: plasmoid.configuration
+        onDataChanged: {
+            var url = plasmoid.configuration.icalUrl;
+            if (url !== icalUrl) {
+                icalUrl = url;
+                if (url) {
+                    icalFetchTimer.start();
+                    fetchICal();
+                } else {
+                    icalFetchTimer.stop();
+                    icalEvents = [];
+                    updateAgenda();
+                }
+            }
+        }
+    }
+
+    Component.onCompleted: {
+        icalUrl = plasmoid.configuration.icalUrl;
+        if (icalUrl) {
+            icalFetchTimer.start();
+            fetchICal();
+        }
+    }
+
     property bool isExpanded: plasmoid.expanded
 
     onIsExpandedChanged: {
@@ -56,7 +296,7 @@ Item {
 
     Item {
         id: agenda
-        visible: calendar.showAgenda
+        visible: calendar.showAgenda || icalUrl !== ""
 
         width: boxWidth
         anchors {
@@ -87,14 +327,7 @@ Item {
             target: monthView
 
             onCurrentDateChanged: {
-                // Apparently this is needed because this is a simple QList being
-                // returned and if the list for the current day has 1 event and the
-                // user clicks some other date which also has 1 event, QML sees the
-                // sizes match and does not update the labels with the content.
-                // Resetting the model to null first clears it and then correct data
-                // are displayed.
-                holidaysList.model = null;
-                holidaysList.model = monthView.daysModel.eventsForDate(monthView.currentDate);
+                updateAgenda();
             }
         }
 
@@ -106,8 +339,7 @@ Item {
                 // directly won't work and this does a simple integer subtracting
                 // so should be fastest. One of the JS weirdness.
                 if (updatedDate - monthView.currentDate === 0) {
-                    holidaysList.model = null;
-                    holidaysList.model = monthView.daysModel.eventsForDate(monthView.currentDate);
+                    updateAgenda();
                 }
             }
         }

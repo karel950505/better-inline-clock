@@ -36,6 +36,7 @@ Item {
     function saveConfig()
     {
         plasmoid.configuration.enabledCalendarPlugins = PlasmaCalendar.EventPluginsManager.enabledPlugins;
+        plasmoid.configuration.icalUrl = icalUrlField.text;
     }
 
     Kirigami.FormLayout {
@@ -82,6 +83,24 @@ Item {
                         }
                     }
                 }
+            }
+        }
+
+        Item {
+            Kirigami.FormData.isSection: true
+        }
+
+        QtControls.TextField {
+            id: icalUrlField
+            Kirigami.FormData.label: i18n("Google Calendar iCal URL:")
+            placeholderText: i18n("https://calendar.google.com/calendar/ical/.../basic.ics")
+            text: plasmoid.configuration.icalUrl
+            onTextChanged: calendarPage.configurationChanged()
+            onEditingFinished: {
+                // Write directly to the config so it persists immediately,
+                // independent of when the dialog's saveConfig() runs.
+                plasmoid.configuration.icalUrl = text;
+                calendarPage.configurationChanged();
             }
         }
     }
