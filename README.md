@@ -8,7 +8,7 @@ features and optional Google Calendar integration.
 > This fork adds **Google Calendar integration via a secret iCal URL**, contributed by
 > **Kárel García Medina**.
 
-![Screenshot](screenshots/better-inline-clock.png)
+![Screenshot](screenshots/better-inline-clock-v3.2.png)
 
 ## Features
 
